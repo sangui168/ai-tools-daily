@@ -2,6 +2,8 @@ package com.example.globallocationassistant;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AppOpsManager;
+import android.os.Process;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -60,6 +62,15 @@ public class MainActivity extends Activity {
     }
     private void startMock(){
         if(selected==null){Toast.makeText(this,"请先选择一个城市",Toast.LENGTH_SHORT).show();return;}
+        if(Build.VERSION.SDK_INT>=23){
+            AppOpsManager ops=(AppOpsManager)getSystemService(APP_OPS_SERVICE);
+            int mode=ops.checkOpNoThrow(AppOpsManager.OPSTR_MOCK_LOCATION,Process.myUid(),getPackageName());
+            if(mode!=AppOpsManager.MODE_ALLOWED){
+                status.setText("模拟定位未获系统授权！\n必须在手机【开发者选项】里找到“选择模拟位置信息应用”，选“全球定位助手”。未授权前，微信仍会显示真实位置。");
+                Toast.makeText(this,"系统尚未授权本应用模拟定位",Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
         Intent i=new Intent(this,MockLocationService.class);i.setAction(MockLocationService.ACTION_START);i.putExtra("lat",selected.lat);i.putExtra("lon",selected.lon);i.putExtra("label",selected.country+" · "+selected.name);
         try{if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);status.setText("已发送模拟位置："+selected.country+" · "+selected.name+"\n若未生效，请在开发者选项中将“选择模拟位置信息应用”设为“全球定位助手”。");}
         catch(Exception e){status.setText("启动失败："+e.getMessage()+"\n请先在开发者选项中选择本应用为模拟位置信息应用。");}
