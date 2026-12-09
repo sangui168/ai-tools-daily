@@ -198,24 +198,19 @@ public class AutoClaimService extends AccessibilityService {
     private AccessibilityNodeInfo findEligibleEvent(AccessibilityNodeInfo node) {
         if (node == null) return null;
 
-        // Search individual, reasonably-sized UI subtrees. Never use the whole
-        // screen's combined text: that can mix a lucky-bag label from one card
-        // with an unrelated timer from another card.
+        // Detect the event label on one compact card subtree. Many Douyin/
+        // Kuaishou feed cards expose the 福袋/红包 label but do not expose the
+        // countdown until the room is opened, so requiring a timer here makes
+        // every event card invisible to AccessibilityService.
         String text = collectText(node).trim().toLowerCase(Locale.ROOT);
-        if (text.length() <= 800 && containsPackageWord(text)) {
-            int seconds = parseCountdown(text);
-            if (seconds >= 0 && seconds <= MAX_ENTRY_SECONDS && node.isVisibleToUser()) {
-                AccessibilityNodeInfo clickable = findNearbyClickable(node);
-                if (clickable != null) {
-                    String cardText = collectText(clickable).trim().toLowerCase(Locale.ROOT);
-                    if (cardText.length() <= 1000 && containsPackageWord(cardText)) {
-                        int cardSeconds = parseCountdown(cardText);
-                        if (cardSeconds >= 0 && cardSeconds <= MAX_ENTRY_SECONDS) {
-                            return clickable;
-                        }
-                    }
-                    clickable.recycle();
+        if (text.length() <= 800 && containsPackageWord(text) && node.isVisibleToUser()) {
+            AccessibilityNodeInfo clickable = findNearbyClickable(node);
+            if (clickable != null) {
+                String cardText = collectText(clickable).trim().toLowerCase(Locale.ROOT);
+                if (cardText.length() <= 1000 && containsPackageWord(cardText)) {
+                    return clickable;
                 }
+                clickable.recycle();
             }
         }
 
