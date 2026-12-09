@@ -7,19 +7,25 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.content.SharedPreferences;
-import android.widget.Toast;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class AutoClaimService extends AccessibilityService {
+    private static final int MAX_ENTRY_SECONDS = 15;
+    private static final long CHECK_INTERVAL_MS = 500;
+    private static final long UNKNOWN_ROOM_GRACE_MS = 2200;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long lastActionAt = 0L;
     private long roomEnteredAt = 0L;
     private long lastScrollAt = 0L;
     private boolean inRoom = false;
+
     private final Runnable loop = new Runnable() {
         @Override public void run() {
             processCurrentScreen();
-            handler.postDelayed(this, 2200);
+            handler.postDelayed(this, CHECK_INTERVAL_MS);
         }
     };
 
@@ -28,18 +34,22 @@ public class AutoClaimService extends AccessibilityService {
         "开红包", "参与抽奖", "立即抢", "点击领取"
     };
     private static final String[] ROOM_WORDS = {"说点什么", "发送弹幕", "礼物", "粉丝团"};
-    private static final String[] LIVE_CARD_WORDS = {"直播中", "正在直播", "人气", "在线"};
+    private static final String[] EVENT_WORDS = {"福袋", "红包", "开奖", "抽奖", "倒计时", "剩余"};
+
+    private static final Pattern CLOCK_PATTERN =
+        Pattern.compile("(?<!\\d)(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?!\\d)");
+    private static final Pattern SECONDS_PATTERN =
+        Pattern.compile("(\\d{1,3})\\s*(?:秒|s)(?:钟)?(?:后|倒计时|结束|开奖)?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern MINUTES_PATTERN =
+        Pattern.compile("(\\d{1,3})\\s*分钟(?:后|倒计时|结束|开奖)?");
 
     @Override public void onServiceConnected() {
         super.onServiceConnected();
+        handler.removeCallbacks(loop);
         handler.post(loop);
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event != null && event.getPackageName() != null) {
-            String pkg = event.getPackageName().toString();
-            if (isSupported(pkg)) handler.removeCallbacks(loop);
-        }
         handler.removeCallbacks(loop);
         handler.post(loop);
     }
@@ -56,6 +66,7 @@ public class AutoClaimService extends AccessibilityService {
             inRoom = false;
             return;
         }
+
         String wanted = prefs.getString("platform", "douyin");
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
@@ -67,47 +78,55 @@ public class AutoClaimService extends AccessibilityService {
             if (wanted.equals("kuaishou") && !(pkg.equals("com.smile.gifmaker") || pkg.equals("com.kuaishou.nebula"))) return;
 
             long now = SystemClock.elapsedRealtime();
-            AccessibilityNodeInfo claim = findAny(root, CLAIM_WORDS);
-            if (claim != null) {
-                clickNode(claim);
-                claim.recycle();
-                lastActionAt = now;
-                return;
-            }
-
             boolean roomNow = containsAny(root, ROOM_WORDS);
+            int eventSeconds = eventCountdownSeconds(root);
+
             if (roomNow) {
                 if (!inRoom) {
                     inRoom = true;
                     roomEnteredAt = now;
                 }
-                if (now - roomEnteredAt >= 52000 && now - lastActionAt > 6000) {
-                    performGlobalAction(GLOBAL_ACTION_BACK);
-                    inRoom = false;
-                    lastActionAt = now;
+
+                if (eventSeconds >= 0 && eventSeconds <= MAX_ENTRY_SECONDS) {
+                    AccessibilityNodeInfo claim = findAny(root, CLAIM_WORDS);
+                    if (claim != null) {
+                        clickNode(claim);
+                        claim.recycle();
+                        lastActionAt = now;
+                        return;
+                    }
+                    if (eventSeconds == 0) leaveRoom(now);
+                    return;
+                }
+
+                if (eventSeconds > MAX_ENTRY_SECONDS ||
+                    (eventSeconds < 0 && now - roomEnteredAt >= UNKNOWN_ROOM_GRACE_MS)) {
+                    leaveRoom(now);
                 }
                 return;
             }
 
             inRoom = false;
+
+            AccessibilityNodeInfo eligible = findEligibleEvent(root);
+            if (eligible != null && now - lastActionAt > 900) {
+                clickNode(eligible);
+                eligible.recycle();
+                lastActionAt = now;
+                roomEnteredAt = now;
+                inRoom = true;
+                return;
+            }
+
             AccessibilityNodeInfo liveTab = findExactOrContains(root, new String[]{"直播"});
-            if (liveTab != null && now - lastActionAt > 5000) {
+            if (liveTab != null && now - lastActionAt > 3000) {
                 clickNode(liveTab);
                 liveTab.recycle();
                 lastActionAt = now;
                 return;
             }
 
-            AccessibilityNodeInfo card = findAny(root, LIVE_CARD_WORDS);
-            if (card != null && now - lastActionAt > 5000) {
-                clickNode(card);
-                card.recycle();
-                lastActionAt = now;
-                roomEnteredAt = now;
-                return;
-            }
-
-            if (now - lastScrollAt > 9000) {
+            if (now - lastScrollAt > 1800) {
                 if (root.isScrollable()) root.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
                 else scrollScrollableChild(root);
                 lastScrollAt = now;
@@ -115,6 +134,89 @@ public class AutoClaimService extends AccessibilityService {
         } finally {
             root.recycle();
         }
+    }
+
+    private void leaveRoom(long now) {
+        performGlobalAction(GLOBAL_ACTION_BACK);
+        inRoom = false;
+        lastActionAt = now;
+    }
+
+    private int eventCountdownSeconds(AccessibilityNodeInfo root) {
+        String text = collectText(root).toLowerCase(Locale.ROOT);
+        if (!containsEventWord(text)) return -1;
+        return parseCountdown(text);
+    }
+
+    private boolean containsEventWord(String text) {
+        for (String word : EVENT_WORDS) {
+            if (text.contains(word.toLowerCase(Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
+    private int parseCountdown(String text) {
+        int best = Integer.MAX_VALUE;
+        Matcher clock = CLOCK_PATTERN.matcher(text);
+        while (clock.find()) {
+            try {
+                int first = Integer.parseInt(clock.group(1));
+                int second = Integer.parseInt(clock.group(2));
+                int seconds;
+                if (clock.group(3) != null) {
+                    int third = Integer.parseInt(clock.group(3));
+                    seconds = first * 3600 + second * 60 + third;
+                } else {
+                    seconds = first * 60 + second;
+                }
+                best = Math.min(best, seconds);
+            } catch (NumberFormatException ignored) { }
+        }
+
+        Matcher sec = SECONDS_PATTERN.matcher(text);
+        while (sec.find()) {
+            try { best = Math.min(best, Integer.parseInt(sec.group(1))); }
+            catch (NumberFormatException ignored) { }
+        }
+
+        Matcher min = MINUTES_PATTERN.matcher(text);
+        while (min.find()) {
+            try { best = Math.min(best, Integer.parseInt(min.group(1)) * 60); }
+            catch (NumberFormatException ignored) { }
+        }
+        return best == Integer.MAX_VALUE ? -1 : best;
+    }
+
+    private AccessibilityNodeInfo findEligibleEvent(AccessibilityNodeInfo node) {
+        if (node == null) return null;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            AccessibilityNodeInfo found = findEligibleEvent(child);
+            child.recycle();
+            if (found != null) return found;
+        }
+
+        String text = collectText(node).toLowerCase(Locale.ROOT);
+        if (containsEventWord(text)) {
+            int seconds = parseCountdown(text);
+            if (seconds >= 0 && seconds <= MAX_ENTRY_SECONDS && node.isVisibleToUser()) {
+                return AccessibilityNodeInfo.obtain(node);
+            }
+        }
+        return null;
+    }
+
+    private String collectText(AccessibilityNodeInfo node) {
+        if (node == null) return "";
+        StringBuilder out = new StringBuilder(nodeText(node));
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            out.append(" ").append(collectText(child));
+            child.recycle();
+        }
+        return out.toString();
     }
 
     private boolean scrollScrollableChild(AccessibilityNodeInfo node) {
@@ -135,10 +237,10 @@ public class AutoClaimService extends AccessibilityService {
         if (node == null) return false;
         String s = nodeText(node).toLowerCase(Locale.ROOT);
         for (String word : words) if (s.contains(word.toLowerCase(Locale.ROOT))) return true;
-        for (int i=0;i<node.getChildCount();i++) {
-            AccessibilityNodeInfo child=node.getChild(i);
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
-            boolean found=containsAny(child, words);
+            boolean found = containsAny(child, words);
             child.recycle();
             if (found) return true;
         }
@@ -152,10 +254,10 @@ public class AutoClaimService extends AccessibilityService {
             if (s.contains(word.toLowerCase(Locale.ROOT)) && node.isVisibleToUser())
                 return AccessibilityNodeInfo.obtain(node);
         }
-        for (int i=0;i<node.getChildCount();i++) {
-            AccessibilityNodeInfo child=node.getChild(i);
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
-            AccessibilityNodeInfo found=findAny(child, words);
+            AccessibilityNodeInfo found = findAny(child, words);
             child.recycle();
             if (found != null) return found;
         }
@@ -168,10 +270,10 @@ public class AutoClaimService extends AccessibilityService {
         for (String word : words) {
             if (s.equals(word) && node.isVisibleToUser()) return AccessibilityNodeInfo.obtain(node);
         }
-        for (int i=0;i<node.getChildCount();i++) {
-            AccessibilityNodeInfo child=node.getChild(i);
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
-            AccessibilityNodeInfo found=findExactOrContains(child, words);
+            AccessibilityNodeInfo found = findExactOrContains(child, words);
             child.recycle();
             if (found != null) return found;
         }
@@ -179,21 +281,21 @@ public class AutoClaimService extends AccessibilityService {
     }
 
     private String nodeText(AccessibilityNodeInfo node) {
-        CharSequence t=node.getText(), d=node.getContentDescription();
+        CharSequence t = node.getText(), d = node.getContentDescription();
         return (t == null ? "" : t.toString()) + " " + (d == null ? "" : d.toString());
     }
 
     private void clickNode(AccessibilityNodeInfo node) {
-        AccessibilityNodeInfo current=AccessibilityNodeInfo.obtain(node);
+        AccessibilityNodeInfo current = AccessibilityNodeInfo.obtain(node);
         while (current != null) {
             if (current.isClickable()) {
                 current.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                 current.recycle();
                 return;
             }
-            AccessibilityNodeInfo parent=current.getParent();
+            AccessibilityNodeInfo parent = current.getParent();
             current.recycle();
-            current=parent;
+            current = parent;
         }
     }
 
