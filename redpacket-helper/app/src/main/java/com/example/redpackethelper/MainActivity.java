@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView desc = new TextView(this);
-        desc.setText("选择平台后启动自动巡查：尝试打开直播入口、浏览当前可见直播卡片、进入直播间监测参与按钮；约 52 秒未发现可参与项目时尝试返回并继续浏览。\n\n请先开启辅助功能。平台页面更新、入口文字差异或系统后台限制都可能导致自动导航失败。不会绕过验证码、风控或平台参与规则。");
+        desc.setText("选择平台后启动自动巡查：只筛选红包/福袋倒计时剩余 15 秒以内的直播间；超过 15 秒或无法读取倒计时的直播间直接跳过，不进去等待。进入后每 0.5 秒检查参与按钮，倒计时结束或无法读取倒计时则尽快退出并继续浏览。\n\n请先开启辅助功能。只有平台页面向辅助功能提供可读的活动倒计时，才能执行 15 秒筛选；若倒计时不可读取，该直播间会被跳过。不会绕过验证码、风控或平台参与规则。");
         desc.setTextSize(15);
         desc.setTextColor(0xFF334155);
         desc.setLineSpacing(7, 1f);
