@@ -35,6 +35,7 @@ public class AutoClaimService extends AccessibilityService {
     };
     private static final String[] ROOM_WORDS = {"说点什么", "发送弹幕", "礼物", "粉丝团"};
     private static final String[] EVENT_WORDS = {"福袋", "红包", "开奖", "抽奖", "倒计时", "剩余"};
+    private static final String[] PACKAGE_WORDS = {"福袋", "红包"};
 
     private static final Pattern CLOCK_PATTERN =
         Pattern.compile("(?<!\\d)(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?!\\d)");
@@ -144,7 +145,7 @@ public class AutoClaimService extends AccessibilityService {
 
     private int eventCountdownSeconds(AccessibilityNodeInfo root) {
         String text = collectText(root).toLowerCase(Locale.ROOT);
-        if (!containsEventWord(text)) return -1;
+        if (!containsPackageWord(text)) return -1;
         return parseCountdown(text);
     }
 
@@ -198,7 +199,8 @@ public class AutoClaimService extends AccessibilityService {
         }
 
         String text = collectText(node).toLowerCase(Locale.ROOT);
-        if (containsEventWord(text)) {
+        // Enter only when the visible card explicitly identifies a red packet or lucky bag.
+        if (containsPackageWord(text)) {
             int seconds = parseCountdown(text);
             if (seconds >= 0 && seconds <= MAX_ENTRY_SECONDS && node.isVisibleToUser()) {
                 return AccessibilityNodeInfo.obtain(node);
@@ -268,9 +270,9 @@ public class AutoClaimService extends AccessibilityService {
         if (node == null) return null;
         String s = nodeText(node).trim();
         for (String word : words) {
-            // Live entry labels vary by app/version (e.g. "直播中", "直播广场").
-            // Accept visible labels containing the tab text, not only an exact match.
-            if ((s.equals(word) || s.contains(word)) && node.isVisibleToUser())
+            // Match only the actual navigation tab. Substring matching can click
+            // a "直播中" room card and enter it without a qualifying red packet.
+            if (s.equals(word) && node.isVisibleToUser())
                 return AccessibilityNodeInfo.obtain(node);
         }
         for (int i = 0; i < node.getChildCount(); i++) {
