@@ -82,7 +82,11 @@ public class AutoClaimService extends AccessibilityService {
             boolean roomNow = containsAny(root, ROOM_WORDS);
             int eventSeconds = eventCountdownSeconds(root);
 
-            if (roomNow) {
+            // Once this service clicks an event card, keep the room-entry state
+            // even if the app does not expose the usual chat/room labels in its
+            // accessibility tree. The previous roomNow-only gate cleared
+            // inRoom on the next tick and left the scanner stranded in the room.
+            if (inRoom || roomNow) {
                 if (!inRoom) {
                     inRoom = true;
                     roomEnteredAt = now;
