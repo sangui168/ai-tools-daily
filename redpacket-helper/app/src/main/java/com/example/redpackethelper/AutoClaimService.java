@@ -156,6 +156,13 @@ public class AutoClaimService extends AccessibilityService {
         return false;
     }
 
+    private boolean containsPackageWord(String text) {
+        for (String word : PACKAGE_WORDS) {
+            if (text.contains(word.toLowerCase(Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
     private int parseCountdown(String text) {
         int best = Integer.MAX_VALUE;
         Matcher clock = CLOCK_PATTERN.matcher(text);
