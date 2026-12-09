@@ -268,7 +268,10 @@ public class AutoClaimService extends AccessibilityService {
         if (node == null) return null;
         String s = nodeText(node).trim();
         for (String word : words) {
-            if (s.equals(word) && node.isVisibleToUser()) return AccessibilityNodeInfo.obtain(node);
+            // Live entry labels vary by app/version (e.g. "直播中", "直播广场").
+            // Accept visible labels containing the tab text, not only an exact match.
+            if ((s.equals(word) || s.contains(word)) && node.isVisibleToUser())
+                return AccessibilityNodeInfo.obtain(node);
         }
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
