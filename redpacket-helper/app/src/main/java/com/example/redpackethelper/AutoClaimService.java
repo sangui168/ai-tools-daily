@@ -197,6 +197,28 @@ public class AutoClaimService extends AccessibilityService {
 
     private AccessibilityNodeInfo findEligibleEvent(AccessibilityNodeInfo node) {
         if (node == null) return null;
+
+        // Search individual, reasonably-sized UI subtrees. Never use the whole
+        // screen's combined text: that can mix a lucky-bag label from one card
+        // with an unrelated timer from another card.
+        String text = collectText(node).trim().toLowerCase(Locale.ROOT);
+        if (text.length() <= 800 && containsPackageWord(text)) {
+            int seconds = parseCountdown(text);
+            if (seconds >= 0 && seconds <= MAX_ENTRY_SECONDS && node.isVisibleToUser()) {
+                AccessibilityNodeInfo clickable = findNearbyClickable(node);
+                if (clickable != null) {
+                    String cardText = collectText(clickable).trim().toLowerCase(Locale.ROOT);
+                    if (cardText.length() <= 1000 && containsPackageWord(cardText)) {
+                        int cardSeconds = parseCountdown(cardText);
+                        if (cardSeconds >= 0 && cardSeconds <= MAX_ENTRY_SECONDS) {
+                            return clickable;
+                        }
+                    }
+                    clickable.recycle();
+                }
+            }
+        }
+
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
@@ -204,15 +226,18 @@ public class AutoClaimService extends AccessibilityService {
             child.recycle();
             if (found != null) return found;
         }
+        return null;
+    }
 
-        String text = collectText(node).toLowerCase(Locale.ROOT);
-        // Enter only when the visible card explicitly identifies a red packet or lucky bag.
-        if (containsPackageWord(text)) {
-            int seconds = parseCountdown(text);
-            if (seconds >= 0 && seconds <= MAX_ENTRY_SECONDS && node.isVisibleToUser()) {
-                return AccessibilityNodeInfo.obtain(node);
-            }
+    private AccessibilityNodeInfo findNearbyClickable(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo current = AccessibilityNodeInfo.obtain(node);
+        for (int depth = 0; current != null && depth <= 6; depth++) {
+            if (current.isClickable()) return current;
+            AccessibilityNodeInfo parent = current.getParent();
+            current.recycle();
+            current = parent;
         }
+        if (current != null) current.recycle();
         return null;
     }
 
