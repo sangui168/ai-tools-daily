@@ -1,4 +1,5 @@
 name: Build Global Location Assistant APK
+# Rebuild trigger for the mock-location permission update
 on:
   workflow_dispatch:
   push:
