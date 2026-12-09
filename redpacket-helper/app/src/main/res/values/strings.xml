@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">直播红包福袋助手</string>
+    <string name="accessibility_description">识别抖音和快手直播页面中明确标注的红包、福袋参与按钮，并尝试点击。</string>
+</resources>
